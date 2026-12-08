@@ -8,7 +8,7 @@ globalThis.__WARROOM_TODAY__ = "2026-12-08";
 
 /** A tiny element stand-in: enough for the page's rendering code. */
 class FakeElement {
-  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.value = ""; this.hidden = false; this.attributes = {}; this.handlers = {}; }
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.value = ""; this.hidden = false; this.attributes = {}; this.handlers = {}; this.dataset = {}; this.style = {setProperty() {}}; this.classes = new Set(); this.classList = {toggle: (name, on) => (on ? this.classes.add(name) : this.classes.delete(name))}; }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
@@ -18,6 +18,7 @@ const elements = new Map();
 globalThis.document = {
   getElementById(id) { if (!elements.has(id)) { elements.set(id, new FakeElement(id)); } return elements.get(id); },
   createElement(tag) { return new FakeElement(tag); },
+  createElementNS(ns, tag) { return new FakeElement(tag); },
 };
 elements.set("desk-facts", Object.assign(new FakeElement("div"), {textContent: "The desk does not send emails."}));
 
@@ -54,6 +55,35 @@ test("state: demo desk counts and timings", () => {
   assert.equal(document.getElementById("count-overdue").textContent, "2");
 });
 
+test("report: risk ranking, workload, ageing and areas", async () => {
+  const report = await actions.get("get_desk_report").execute({});
+  // WR-001: High (3) x (1 + 3/2) + 2 escalated = 9.5. WR-004: High, due today: 3 + 1 = 4.
+  // WR-002: High, due tomorrow: 3 + 1 = 4 (later due date, so after WR-004). WR-003: Medium x 1.5 = 3.
+  assert.deepEqual(report.topRisks.map((r) => [r.id, r.score]), [["WR-001", 9.5], ["WR-004", 4], ["WR-002", 4], ["WR-003", 3], ["WR-005", 2]]);
+  assert.deepEqual(report.topRisks[0].reasons, ["High priority", "overdue by 3 days", "escalated"]);
+  assert.deepEqual(report.escalatedOpen, ["WR-001"]);
+  const maintenance = report.openByArea.find((row) => row.area === "Maintenance");
+  assert.deepEqual([maintenance.open, maintenance.overdue], [2, 1]);
+  assert.deepEqual(report.ownerWorkload[0], {owner: "Ravi Kumar", open: 2, overdue: 1, high: 1});
+  // Raised 9, 4, 6, 2, 3, 1, 1 days ago.
+  assert.deepEqual(report.openIssueAge.map((row) => row.open), [3, 3, 1, 0]);
+  // WR-008 raised day -12, closed day -6.
+  assert.equal(report.averageDaysToClose, 6);
+  assert.equal(document.getElementById("count-escalated").textContent, "1");
+});
+
+test("escalation: flags, history, refusals", async () => {
+  const result = await actions.get("update_issue").execute({id: "WR-003", escalated: true});
+  assert.equal(result.ok, true);
+  assert.equal(result.issue.escalated, true);
+  assert.equal(result.issue.history.at(-1).what, "Escalated to the Plant Head");
+  assert.equal((await actions.get("update_issue").execute({id: "WR-003", escalated: true})).ok, false);
+  const back = await actions.get("update_issue").execute({id: "WR-003", escalated: false});
+  assert.equal(back.issue.history.at(-1).what, "Escalation withdrawn");
+  const report = await actions.get("get_desk_report").execute({});
+  assert.deepEqual(report.escalatedOpen, ["WR-001"]);
+});
+
 test("raise_issue: adds an issue, renders it, refuses bad input without change", async () => {
   const before = App.page.getState();
   const bad = [
@@ -86,6 +116,7 @@ test("update_issue: changes only given fields and refuses closed or unknown issu
   const result = await actions.get("update_issue").execute({id: "WR-002", owner: "Arjun Rao", due: "2026-12-12"});
   assert.equal(result.ok, true);
   assert.deepEqual(result.changed, ["owner", "due"]);
+  assert.deepEqual(result.issue.history.slice(-2).map((h) => h.what), ["Owner changed from Anita Desai to Arjun Rao", "Due date moved from 2026-12-09 to 2026-12-12"]);
   assert.equal(result.issue.priority, "High");
   assert.equal((await actions.get("update_issue").execute({id: "WR-008", owner: "X Y"})).ok, false);
   assert.equal((await actions.get("update_issue").execute({id: "WR-999", owner: "X Y"})).ok, false);
@@ -105,6 +136,7 @@ test("close_issue: dialog details, refusals, and closing", async () => {
   assert.equal(result.ok, true);
   assert.equal(result.issue.status, "Closed");
   assert.equal(result.issue.closedOn, "2026-12-08");
+  assert.equal(result.issue.history.at(-1).what, "Closed: New guard fitted and checked");
   assert.equal((await actions.get("close_issue").execute({id: "WR-004", closingNote: "again please"})).ok, false);
 });
 

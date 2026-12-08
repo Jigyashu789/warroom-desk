@@ -13,8 +13,14 @@ the [Worldwide Agentic Web MVP spec](https://github.com/cognizant-ai-labs/agenti
 - **Raise, update and close issues** on the page or by asking the assistant.
 - **Minutes of meeting**: one click (or one sentence) freezes every open issue, what closed
   and what was raised since the last minutes.
-- **Follow-up reminders**: a second agent drafts one polite reminder per owner, ready to
+- **Follow-up reminders**: a specialist agent drafts one polite reminder per owner, ready to
   paste into WhatsApp or email.
+- **Risk ranking and insights**: animated charts for open issues by area, owner workload and
+  issue age, plus a live top-5 risk list (priority × days overdue, escalations).
+- **Board view, issue history and escalation**: switch between list and board, open any
+  issue to see its full change history, and escalate it to the Plant Head.
+- **Liquid-glass interface**: frosted, light-catching glass panels over an animated colour
+  field, with count-up numbers, drawn charts and smooth transitions (reduced-motion aware).
 
 ## The agent network
 
@@ -22,7 +28,8 @@ the [Worldwide Agentic Web MVP spec](https://github.com/cognizant-ai-labs/agenti
 
 | Agent | Job |
 | --- | --- |
-| `warroom_desk_assistant` (front agent) | Answers from the desk, raises, updates and closes issues, publishes minutes, delegates reminders |
+| `warroom_desk_assistant` (front agent) | Answers from the desk, raises, updates, escalates and closes issues, publishes minutes, delegates to the specialists |
+| `risk_analyst` | Reads the analytics, ranks risks with reasons, flags overloaded owners, suggests next steps; never changes anything |
 | `followup_drafter` | Reads the desk and drafts per-owner reminders; never changes anything |
 
 Site actions (`site-actions.js`), each wrapping the same function the page's own forms use:
@@ -30,8 +37,9 @@ Site actions (`site-actions.js`), each wrapping the same function the page's own
 | Action | Effect | Wraps |
 | --- | --- | --- |
 | `get_desk_state` | read | `App.page.getState()` |
+| `get_desk_report` | read | `App.page.getReport()` |
 | `raise_issue` | write | `App.page.addIssue()` |
-| `update_issue` | write | `App.page.updateIssue()` |
+| `update_issue` | write (incl. escalation, logged to history) | `App.page.updateIssue()` |
 | `close_issue` | irreversible (confirmation dialog) | `App.page.closeIssue()` |
 | `publish_minutes` | irreversible (confirmation dialog, version check) | `App.page.publishMinutes()` |
 
@@ -66,7 +74,7 @@ http://127.0.0.1:8080/. ES modules do not run from `file://`.
 node --test "tests/*.test.mjs"
 ```
 
-Covers the date rules, the state reader, every action's refusals and limits, the
+Covers the date rules, the state reader, the risk/workload/ageing report, escalation and history, every action's refusals and limits, the
 confirmation dialog details, the minutes version check and the action schemas.
 
 ## Files
@@ -96,7 +104,7 @@ confirmation dialog details, the minutes version check and the action schemas.
 
 The `runtime/` folder and the bridge page come from Cognizant AI Lab's
 [agentic-web](https://github.com/cognizant-ai-labs/agentic-web) agentify-website skill
-(nsDeploy runtime, Apache 2.0). Site code was written with AI assistance (Claude).
+(nsDeploy runtime, Apache 2.0). Developed with the help of AI coding tools, as the challenge rules allow.
 
 ## License
 

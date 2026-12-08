@@ -205,8 +205,17 @@ export class DeskRules {
       }
       changes.notes = notes;
     }
+    if (input.escalated !== undefined) {
+      if (typeof input.escalated !== "boolean") {
+        return DeskRules.refuse("Say whether the issue is escalated (true or false).", "escalated");
+      }
+      if (input.escalated === Boolean(issue.escalated)) {
+        return DeskRules.refuse(`${issue.id} is already ${issue.escalated ? "escalated" : "not escalated"}.`, "escalated");
+      }
+      changes.escalated = input.escalated;
+    }
     if (!Object.keys(changes).length) {
-      return DeskRules.refuse("Say what to change: the owner, due date, priority or notes.", "id");
+      return DeskRules.refuse("Say what to change: the owner, due date, priority, notes or escalation.", "id");
     }
     return {ok: true, changes: changes};
   }
@@ -285,11 +294,96 @@ export class DeskRules {
   }
 
   /**
+   * Describe one change for the issue's history.
+   */
+  static describeChange(issue, field, value) {
+    if (field === "owner") {
+      return `Owner changed from ${issue.owner} to ${value}`;
+    }
+    if (field === "due") {
+      return `Due date moved from ${issue.due} to ${value}`;
+    }
+    if (field === "priority") {
+      return `Priority changed from ${issue.priority} to ${value}`;
+    }
+    if (field === "escalated") {
+      return value ? "Escalated to the Plant Head" : "Escalation withdrawn";
+    }
+    return value ? "Notes updated" : "Notes cleared";
+  }
+
+  static PRIORITY_WEIGHT = {High: 3, Medium: 2, Low: 1};
+  static AGE_BUCKETS = [["0-2 days", 0, 2], ["3-7 days", 3, 7], ["8-14 days", 8, 14], ["15+ days", 15, Infinity]];
+
+  /**
+   * Work out a risk score for an open issue: priority, days overdue and escalation.
+   */
+  static risk(issue, today) {
+    const overdue = Math.max(0, -DeskClock.daysBetween(today, issue.due));
+    const left = DeskClock.daysBetween(today, issue.due);
+    const dueSoon = left >= 0 && left <= 1 ? 1 : 0;
+    const score = DeskRules.PRIORITY_WEIGHT[issue.priority] * (1 + overdue / 2) + dueSoon + (issue.escalated ? 2 : 0);
+    const reasons = [`${issue.priority} priority`];
+    if (overdue) {
+      reasons.push(`overdue by ${overdue} day${overdue === 1 ? "" : "s"}`);
+    } else if (dueSoon) {
+      reasons.push(DeskClock.daysBetween(today, issue.due) === 0 ? "due today" : "due tomorrow");
+    }
+    if (issue.escalated) {
+      reasons.push("escalated");
+    }
+    return {score: Math.round(score * 10) / 10, reasons: reasons};
+  }
+
+  /**
+   * Build the desk's analytics: open and overdue issues by area, owner workload, how
+   * long open issues have been open, and the riskiest open issues.
+   */
+  static report(issues, today) {
+    const open = issues.filter((issue) => issue.status === "Open");
+    const byArea = DeskLists.AREAS.map((area) => ({
+      area: area,
+      open: open.filter((issue) => issue.area === area).length,
+      overdue: open.filter((issue) => issue.area === area && DeskClock.daysBetween(today, issue.due) < 0).length,
+    }));
+    const owners = {};
+    for (const issue of open) {
+      const row = owners[issue.owner] || (owners[issue.owner] = {owner: issue.owner, open: 0, overdue: 0, high: 0});
+      row.open += 1;
+      row.overdue += DeskClock.daysBetween(today, issue.due) < 0 ? 1 : 0;
+      row.high += issue.priority === "High" ? 1 : 0;
+    }
+    const ageing = DeskRules.AGE_BUCKETS.map(([label, low, high]) => ({
+      label: label,
+      open: open.filter((issue) => {
+        const age = DeskClock.daysBetween(issue.raisedOn, today);
+        return age >= low && age <= high;
+      }).length,
+    }));
+    const ranked = open
+      .map((issue) => ({id: issue.id, title: issue.title, owner: issue.owner, due: issue.due, ...DeskRules.risk(issue, today)}))
+      .sort((a, b) => b.score - a.score || a.due.localeCompare(b.due))
+      .slice(0, 5);
+    const closed = issues.filter((issue) => issue.status === "Closed");
+    const closeDays = closed.map((issue) => DeskClock.daysBetween(issue.raisedOn, issue.closedOn));
+    return {
+      today: today,
+      openByArea: byArea,
+      ownerWorkload: Object.values(owners).sort((a, b) => b.overdue - a.overdue || b.open - a.open),
+      openIssueAge: ageing,
+      topRisks: ranked,
+      escalatedOpen: open.filter((issue) => issue.escalated).map((issue) => issue.id),
+      averageDaysToClose: closeDays.length ? Math.round(closeDays.reduce((a, b) => a + b, 0) / closeDays.length * 10) / 10 : null,
+      riskScoreNote: "Risk score = priority weight (High 3, Medium 2, Low 1) x (1 + days overdue / 2), +1 if due today or tomorrow, +2 if escalated.",
+    };
+  }
+
+  /**
    * Make the starting demo issues, dated around today.
    */
   static demoIssues(today) {
     const at = DeskClock.addDays.bind(null, today);
-    return [
+    const issues = [
       {id: "WR-001", title: "Kiln 2 main drive bearing temperature running high", area: "Maintenance", owner: "Ravi Kumar", priority: "High", due: at(-3), raisedOn: at(-9), status: "Open", closedOn: "", closingNote: "", notes: "Vibration readings shared in the shift log."},
       {id: "WR-002", title: "Cement mill 1 output below target for three shifts", area: "Production", owner: "Anita Desai", priority: "High", due: at(1), raisedOn: at(-4), status: "Open", closedOn: "", closingNote: "", notes: ""},
       {id: "WR-003", title: "Packing plant bag weight variation above limit", area: "Quality", owner: "Meena Iyer", priority: "Medium", due: at(-1), raisedOn: at(-6), status: "Open", closedOn: "", closingNote: "", notes: "Check calibration of packer 3."},
@@ -299,5 +393,16 @@ export class DeskRules {
       {id: "WR-007", title: "Coal mill bag filter differential pressure high", area: "Maintenance", owner: "Ravi Kumar", priority: "Low", due: at(14), raisedOn: at(-1), status: "Open", closedOn: "", closingNote: "", notes: ""},
       {id: "WR-008", title: "Fire extinguisher refill due in raw mill area", area: "Safety", owner: "Suresh Patil", priority: "Medium", due: at(-5), raisedOn: at(-12), status: "Closed", closedOn: at(-6), closingNote: "All 14 extinguishers refilled and tagged.", notes: ""},
     ];
+    for (const issue of issues) {
+      issue.escalated = false;
+      issue.history = [{on: issue.raisedOn, what: `Raised by the war room, owner ${issue.owner}`}];
+      if (issue.status === "Closed") {
+        issue.history.push({on: issue.closedOn, what: `Closed: ${issue.closingNote}`});
+      }
+    }
+    const kiln = issues[0];
+    kiln.escalated = true;
+    kiln.history.splice(1, 0, {on: at(-5), what: `Due date moved from ${at(-6)} to ${at(-3)}`}, {on: at(-2), what: "Escalated to the Plant Head"});
+    return issues;
   }
 }

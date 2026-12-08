@@ -6,7 +6,7 @@ import { DeskClock, DeskLists, DeskRules } from "./desk-rules.js";
  * Keeps the desk's records in this browser's storage, or in memory where there is none.
  */
 class DeskStore {
-  static KEY = "warroom-desk.v1";
+  static KEY = "warroom-desk.v2";
 
   /**
    * Return the browser's storage, or null when it is missing or refuses access.
@@ -79,6 +79,23 @@ class Desk {
   }
 
   /**
+   * Return an issue's history list, creating it for records saved before history existed.
+   */
+  static history(issue) {
+    if (!Array.isArray(issue.history)) {
+      issue.history = [];
+    }
+    return issue.history;
+  }
+
+  /**
+   * Return the desk's analytics.
+   */
+  getReport() {
+    return DeskRules.report(this.data.issues, DeskClock.today());
+  }
+
+  /**
    * Find an issue by id.
    */
   find(id) {
@@ -93,6 +110,8 @@ class Desk {
     copy.dueLabel = DeskClock.label(issue.due);
     copy.timing = DeskRules.timing(issue, today);
     copy.overdue = issue.status === "Open" && DeskClock.daysBetween(today, issue.due) < 0;
+    copy.escalated = Boolean(issue.escalated);
+    copy.history = (issue.history || []).map((entry) => ({...entry}));
     return copy;
   }
 
@@ -148,6 +167,8 @@ class Desk {
       status: "Open",
       closedOn: "",
       closingNote: "",
+      escalated: false,
+      history: [{on: today, what: `Raised, owner ${check.values.owner}`}],
     };
     this.data.nextIssue += 1;
     this.data.issues.push(issue);
@@ -164,6 +185,9 @@ class Desk {
     const check = DeskRules.checkUpdate(issue, input, today);
     if (!check.ok) {
       return check;
+    }
+    for (const [field, value] of Object.entries(check.changes)) {
+      Desk.history(issue).push({on: today, what: DeskRules.describeChange(issue, field, value)});
     }
     Object.assign(issue, check.changes);
     this.data.version += 1;
@@ -194,6 +218,8 @@ class Desk {
     issue.status = "Closed";
     issue.closedOn = DeskClock.today();
     issue.closingNote = check.note;
+    issue.escalated = false;
+    Desk.history(issue).push({on: issue.closedOn, what: `Closed: ${check.note}`});
     this.data.version += 1;
     return {ok: true, issue: this.view(issue, issue.closedOn), version: this.data.version};
   }
@@ -265,6 +291,9 @@ export class App {
   }
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+const AREA_COLORS = {Production: "#ff9f0a", Maintenance: "#ff453a", Quality: "#bf5af2", Safety: "#30d158", Logistics: "#64d2ff", Admin: "#ffd60a"};
+
 /**
  * The page object the assistant's actions and the page's controls share.
  */
@@ -276,11 +305,18 @@ class DeskPage {
       this.el[id] = document.getElementById(id);
     }
     this.filter = "open";
+    this.view = "table";
+    this.selected = null;
+    this.shownCounts = {};
   }
 
   static IDS = [
-    "today-label", "count-open", "count-overdue", "count-week", "count-closed",
+    "today-label", "count-open", "count-overdue", "count-week", "count-closed", "count-escalated",
     "issue-rows", "issue-empty", "filter-open", "filter-overdue", "filter-closed", "filter-all",
+    "view-table", "view-board", "table-view", "board-view",
+    "col-overdue", "col-week", "col-later", "col-closed", "n-overdue", "n-week", "n-later", "n-closed",
+    "area-donut", "area-legend", "owner-bars", "age-bars", "risk-list", "avg-close",
+    "drawer", "drawer-close", "drawer-id", "drawer-title", "drawer-meta", "drawer-notes", "drawer-history", "drawer-escalate", "drawer-message",
     "raise-form", "raise-title", "raise-area", "raise-owner", "raise-priority", "raise-due", "raise-notes", "raise-message",
     "close-form", "close-id", "close-note", "close-message",
     "minutes-form", "minutes-meeting", "minutes-attendees", "minutes-message", "minutes-list", "minutes-empty",
@@ -296,8 +332,8 @@ class DeskPage {
     return state;
   }
 
-  issueIds() {
-    return this.desk.issueIds();
+  getReport() {
+    return this.desk.getReport();
   }
 
   addIssue(input) {
@@ -305,7 +341,7 @@ class DeskPage {
   }
 
   updateIssue(input) {
-    return this.after(this.desk.updateIssue(input), null);
+    return this.after(this.desk.updateIssue(input), "drawer-message");
   }
 
   checkClose(input) {
@@ -325,7 +361,7 @@ class DeskPage {
   }
 
   /**
-   * After a successful change: save, re-render and clear that panel's old error.
+   * After a successful change: save, re-render and clear that panel's old message.
    */
   after(result, messageId) {
     if (result.ok) {
@@ -338,30 +374,98 @@ class DeskPage {
     return result;
   }
 
-  // ---- Rendering ----
-
-  render() {
-    const state = this.desk.getState();
-    this.text("today-label", `Today: ${state.today.label}`);
-    this.text("count-open", String(state.summary.open));
-    this.text("count-overdue", String(state.summary.overdue));
-    this.text("count-week", String(state.summary.dueInNext7Days));
-    this.text("count-closed", String(state.summary.closed));
-    this.renderIssues(state);
-    this.renderCloseChoices(state);
-    this.renderMinutes(state);
-    for (const name of ["open", "overdue", "closed", "all"]) {
-      const button = this.el[`filter-${name}`];
-      if (button) {
-        button.setAttribute("aria-pressed", String(this.filter === name));
-      }
-    }
-  }
+  // ---- Small helpers ----
 
   text(id, value) {
     if (this.el[id]) {
       this.el[id].textContent = value;
     }
+  }
+
+  make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
+    if (text !== undefined) {
+      node.textContent = text;
+    }
+    return node;
+  }
+
+  svg(tag, attributes) {
+    const node = typeof document.createElementNS === "function" ? document.createElementNS(SVG_NS, tag) : document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) {
+      node.setAttribute(name, String(value));
+    }
+    return node;
+  }
+
+  /**
+   * Animate a counter from the number it showed to its new value.
+   */
+  count(id, value) {
+    const node = this.el[id];
+    if (!node) {
+      return;
+    }
+    const from = this.shownCounts[id] ?? 0;
+    this.shownCounts[id] = value;
+    const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof requestAnimationFrame !== "function" || reduce || from === value) {
+      node.textContent = String(value);
+      return;
+    }
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / 700);
+      const eased = 1 - Math.pow(1 - t, 3);
+      node.textContent = String(Math.round(from + (value - from) * eased));
+      if (t < 1) {
+        requestAnimationFrame(step);
+      }
+    };
+    requestAnimationFrame(step);
+  }
+
+  // ---- Rendering ----
+
+  render() {
+    const state = this.desk.getState();
+    const report = this.desk.getReport();
+    this.text("today-label", state.today.label);
+    this.count("count-open", state.summary.open);
+    this.count("count-overdue", state.summary.overdue);
+    this.count("count-week", state.summary.dueInNext7Days);
+    this.count("count-closed", state.summary.closed);
+    this.count("count-escalated", report.escalatedOpen.length);
+    for (const name of ["open", "overdue", "closed", "all"]) {
+      this.el[`filter-${name}`]?.setAttribute("aria-pressed", String(this.filter === name));
+    }
+    for (const name of ["table", "board"]) {
+      this.el[`view-${name}`]?.setAttribute("aria-pressed", String(this.view === name));
+    }
+    if (this.el["table-view"]) {
+      this.el["table-view"].hidden = this.view !== "table";
+    }
+    if (this.el["board-view"]) {
+      this.el["board-view"].hidden = this.view !== "board";
+    }
+    this.renderIssues(state);
+    this.renderBoard(state);
+    this.renderAnalytics(report);
+    this.renderCloseChoices(state);
+    this.renderMinutes(state);
+    this.renderDrawer(state);
+  }
+
+  badge(issue) {
+    const wrap = this.make("span", "badges");
+    wrap.append(this.make("span", `pill p-${issue.priority.toLowerCase()}`, issue.priority));
+    if (issue.escalated) {
+      wrap.append(this.make("span", "pill p-esc", "Escalated"));
+    }
+    return wrap;
   }
 
   renderIssues(state) {
@@ -378,31 +482,125 @@ class DeskPage {
       .sort((a, b) => (a.status === b.status ? 0 : a.status === "Open" ? -1 : 1)
         || a.due.localeCompare(b.due) || order[a.priority] - order[b.priority]);
     const rows = [];
-    for (const issue of shown) {
-      const row = document.createElement("tr");
-      if (issue.overdue) {
-        row.className = "overdue";
-      }
-      const cells = [
-        issue.id,
-        issue.title + (issue.notes ? ` — ${issue.notes}` : "") + (issue.closingNote ? ` — Closed: ${issue.closingNote}` : ""),
-        issue.area,
-        issue.owner,
-        issue.priority,
-        issue.dueLabel,
-        issue.status === "Open" ? issue.timing : `Closed ${DeskClock.label(issue.closedOn)}`,
-      ];
-      for (const value of cells) {
-        const cell = document.createElement("td");
-        cell.textContent = value;
-        row.append(cell);
-      }
+    shown.forEach((issue, index) => {
+      const row = this.make("tr", issue.overdue ? "overdue" : "");
+      row.style.setProperty?.("--i", String(index));
+      row.tabIndex = 0;
+      row.dataset.id = issue.id;
+      const idCell = this.make("td", "id-cell", issue.id);
+      const titleCell = this.make("td");
+      titleCell.append(this.make("span", "title", issue.title), this.badge(issue));
+      const statusCell = this.make("td", issue.overdue ? "late" : "", issue.status === "Open" ? issue.timing : `Closed ${DeskClock.label(issue.closedOn)}`);
+      row.append(idCell, titleCell, this.make("td", "", issue.area), this.make("td", "", issue.owner), this.make("td", "", issue.dueLabel), statusCell);
+      row.addEventListener("click", this.openDrawer.bind(this, issue.id));
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          this.openDrawer(issue.id);
+        }
+      });
       rows.push(row);
-    }
+    });
     body.replaceChildren(...rows);
     if (this.el["issue-empty"]) {
       this.el["issue-empty"].hidden = rows.length > 0;
     }
+  }
+
+  renderBoard(state) {
+    const columns = {overdue: [], week: [], later: [], closed: []};
+    for (const issue of state.issues) {
+      if (issue.status === "Closed") {
+        columns.closed.push(issue);
+      } else if (issue.overdue) {
+        columns.overdue.push(issue);
+      } else if (DeskClock.daysBetween(state.today.date, issue.due) <= 7) {
+        columns.week.push(issue);
+      } else {
+        columns.later.push(issue);
+      }
+    }
+    for (const [name, issues] of Object.entries(columns)) {
+      const column = this.el[`col-${name}`];
+      if (!column) {
+        continue;
+      }
+      issues.sort((a, b) => a.due.localeCompare(b.due));
+      const cards = issues.map((issue, index) => {
+        const card = this.make("button", "glass tile");
+        card.type = "button";
+        card.style.setProperty?.("--i", String(index));
+        card.style.setProperty?.("--area", AREA_COLORS[issue.area]);
+        card.append(this.make("span", "tile-id", `${issue.id} · ${issue.area}`), this.make("span", "tile-title", issue.title), this.make("span", "tile-foot", `${issue.owner} — ${issue.status === "Open" ? issue.timing : "Closed"}`), this.badge(issue));
+        card.addEventListener("click", this.openDrawer.bind(this, issue.id));
+        return card;
+      });
+      column.replaceChildren(...cards);
+      this.text(`n-${name}`, String(issues.length));
+    }
+  }
+
+  renderAnalytics(report) {
+    const donut = this.el["area-donut"];
+    if (donut) {
+      const total = report.openByArea.reduce((sum, row) => sum + row.open, 0) || 1;
+      const radius = 52;
+      const circumference = 2 * Math.PI * radius;
+      let offset = 0;
+      const parts = [this.svg("circle", {cx: 70, cy: 70, r: radius, fill: "none", stroke: "rgba(255,255,255,.08)", "stroke-width": 18})];
+      const legend = [];
+      for (const row of report.openByArea) {
+        if (!row.open) {
+          continue;
+        }
+        const length = circumference * row.open / total;
+        parts.push(this.svg("circle", {
+          cx: 70, cy: 70, r: radius, fill: "none", stroke: AREA_COLORS[row.area], "stroke-width": 18,
+          "stroke-dasharray": `${length} ${circumference - length}`, "stroke-dashoffset": String(-offset),
+          transform: "rotate(-90 70 70)", class: "arc",
+        }));
+        offset += length;
+        const item = this.make("li", "", `${row.area}: ${row.open} open${row.overdue ? `, ${row.overdue} overdue` : ""}`);
+        item.style.setProperty?.("--dot", AREA_COLORS[row.area]);
+        legend.push(item);
+      }
+      const label = this.svg("text", {x: 70, y: 66, "text-anchor": "middle", class: "donut-num"});
+      label.textContent = String(report.openByArea.reduce((sum, row) => sum + row.open, 0));
+      const sub = this.svg("text", {x: 70, y: 86, "text-anchor": "middle", class: "donut-sub"});
+      sub.textContent = "open";
+      parts.push(label, sub);
+      donut.replaceChildren(...parts);
+      this.el["area-legend"]?.replaceChildren(...legend);
+    }
+    this.bars("owner-bars", report.ownerWorkload.map((row) => ({label: row.owner, value: row.open, hot: row.overdue, note: `${row.open} open · ${row.overdue} overdue`})));
+    this.bars("age-bars", report.openIssueAge.map((row) => ({label: row.label, value: row.open, hot: 0, note: `${row.open}`})));
+    const risks = this.el["risk-list"];
+    if (risks) {
+      risks.replaceChildren(...report.topRisks.map((risk) => {
+        const item = this.make("li", "risk");
+        item.append(this.make("span", "risk-score", risk.score.toFixed(1)), this.make("span", "risk-title", `${risk.id} ${risk.title}`), this.make("span", "risk-why", `${risk.owner} · ${risk.reasons.join(", ")}`));
+        item.addEventListener("click", this.openDrawer.bind(this, risk.id));
+        return item;
+      }));
+    }
+    this.text("avg-close", report.averageDaysToClose === null ? "—" : `${report.averageDaysToClose} days`);
+  }
+
+  bars(id, rows) {
+    const holder = this.el[id];
+    if (!holder) {
+      return;
+    }
+    const max = Math.max(1, ...rows.map((row) => row.value));
+    holder.replaceChildren(...rows.map((row, index) => {
+      const line = this.make("div", "bar-row");
+      const track = this.make("div", "bar-track");
+      const fill = this.make("div", row.hot ? "bar-fill hot" : "bar-fill");
+      fill.style.setProperty?.("--w", `${Math.round(row.value / max * 100)}%`);
+      fill.style.setProperty?.("--i", String(index));
+      track.append(fill);
+      line.append(this.make("span", "bar-label", row.label), track, this.make("span", "bar-note", row.note));
+      return line;
+    }));
   }
 
   renderCloseChoices(state) {
@@ -414,9 +612,8 @@ class DeskPage {
     const options = [];
     for (const issue of state.issues) {
       if (issue.status === "Open") {
-        const option = document.createElement("option");
+        const option = this.make("option", "", `${issue.id} — ${issue.title}`);
         option.value = issue.id;
-        option.textContent = `${issue.id} — ${issue.title}`;
         options.push(option);
       }
     }
@@ -433,30 +630,52 @@ class DeskPage {
     }
     const items = [];
     for (const record of [...state.minutes].reverse()) {
-      const item = document.createElement("li");
-      const heading = document.createElement("h4");
-      heading.textContent = `${record.id} · ${record.meeting} · ${record.publishedLabel}`;
-      const who = document.createElement("p");
-      who.textContent = `Attendees: ${record.attendees.join(", ")}`;
-      const summary = document.createElement("p");
-      summary.textContent = `${record.open.length} open (${record.overdueCount} overdue), ${record.closed.length} closed and ${record.raised.length} raised ${record.sinceLastMinutes ? `since ${DeskClock.label(record.sinceLastMinutes)}` : "so far"}.`;
-      const points = document.createElement("ul");
+      const item = this.make("li", "glass minute");
+      const points = this.make("ul");
       for (const issue of record.open) {
-        const point = document.createElement("li");
-        point.textContent = `${issue.id} ${issue.title} — ${issue.owner}, ${issue.timing}`;
-        points.append(point);
+        points.append(this.make("li", "", `${issue.id} ${issue.title} — ${issue.owner}, ${issue.timing}`));
       }
       for (const issue of record.closed) {
-        const point = document.createElement("li");
-        point.textContent = `${issue.id} closed ${issue.closedOn}: ${issue.closingNote}`;
-        points.append(point);
+        points.append(this.make("li", "", `${issue.id} closed ${issue.closedOn}: ${issue.closingNote}`));
       }
-      item.append(heading, who, summary, points);
+      item.append(
+        this.make("h4", "", `${record.id} · ${record.meeting} · ${record.publishedLabel}`),
+        this.make("p", "muted", `Attendees: ${record.attendees.join(", ")}`),
+        this.make("p", "", `${record.open.length} open (${record.overdueCount} overdue), ${record.closed.length} closed and ${record.raised.length} raised ${record.sinceLastMinutes ? `since ${DeskClock.label(record.sinceLastMinutes)}` : "so far"}.`),
+        points,
+      );
       items.push(item);
     }
     list.replaceChildren(...items);
     if (this.el["minutes-empty"]) {
       this.el["minutes-empty"].hidden = items.length > 0;
+    }
+  }
+
+  renderDrawer(state) {
+    const drawer = this.el.drawer;
+    if (!drawer) {
+      return;
+    }
+    const issue = this.selected ? state.issues.find((item) => item.id === this.selected) : null;
+    drawer.classList?.toggle("open", Boolean(issue));
+    drawer.setAttribute("aria-hidden", String(!issue));
+    if (!issue) {
+      return;
+    }
+    this.text("drawer-id", `${issue.id} · ${issue.area}`);
+    this.text("drawer-title", issue.title);
+    this.text("drawer-meta", `${issue.owner} · ${issue.priority} priority · due ${issue.dueLabel} · ${issue.status === "Open" ? issue.timing : `closed ${DeskClock.label(issue.closedOn)}`}`);
+    this.text("drawer-notes", issue.closingNote ? `Closing note: ${issue.closingNote}` : issue.notes || "No notes.");
+    this.el["drawer-history"]?.replaceChildren(...[...issue.history].reverse().map((entry) => {
+      const item = this.make("li");
+      item.append(this.make("time", "", DeskClock.label(entry.on)), this.make("span", "", entry.what));
+      return item;
+    }));
+    const escalate = this.el["drawer-escalate"];
+    if (escalate) {
+      escalate.hidden = issue.status !== "Open";
+      escalate.textContent = issue.escalated ? "Withdraw escalation" : "Escalate to Plant Head";
     }
   }
 
@@ -466,10 +685,31 @@ class DeskPage {
     for (const name of ["open", "overdue", "closed", "all"]) {
       this.el[`filter-${name}`]?.addEventListener("click", this.setFilter.bind(this, name));
     }
+    for (const name of ["table", "board"]) {
+      this.el[`view-${name}`]?.addEventListener("click", this.setView.bind(this, name));
+    }
+    this.el["drawer-close"]?.addEventListener("click", this.openDrawer.bind(this, null));
+    this.el["drawer-escalate"]?.addEventListener("click", this.onEscalate.bind(this));
     this.el["raise-form"]?.addEventListener("submit", this.onRaise.bind(this));
     this.el["close-form"]?.addEventListener("submit", this.onClose.bind(this));
     this.el["minutes-form"]?.addEventListener("submit", this.onMinutes.bind(this));
     this.el["reset-demo"]?.addEventListener("click", this.onReset.bind(this));
+    if (typeof document.addEventListener === "function") {
+      // The glass catches a highlight where the pointer is, like light on a real pane.
+      document.addEventListener("pointermove", (event) => {
+        const pane = event.target?.closest?.(".glass");
+        if (pane) {
+          const box = pane.getBoundingClientRect();
+          pane.style.setProperty("--mx", `${event.clientX - box.left}px`);
+          pane.style.setProperty("--my", `${event.clientY - box.top}px`);
+        }
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && this.selected) {
+          this.openDrawer(null);
+        }
+      });
+    }
   }
 
   setFilter(name) {
@@ -477,8 +717,31 @@ class DeskPage {
     this.render();
   }
 
+  setView(name) {
+    this.view = name;
+    this.render();
+  }
+
+  openDrawer(id) {
+    this.selected = id;
+    this.text("drawer-message", "");
+    this.render();
+    if (id) {
+      this.el["drawer-close"]?.focus?.();
+    }
+  }
+
   show(id, result) {
     this.text(id, result.ok ? "" : result.reason);
+  }
+
+  onEscalate() {
+    const issue = this.desk.find(this.selected);
+    if (!issue) {
+      return;
+    }
+    const result = this.updateIssue({id: issue.id, escalated: !issue.escalated});
+    this.show("drawer-message", result);
   }
 
   onRaise(event) {
@@ -548,6 +811,7 @@ class DeskPage {
     const fresh = DeskStore.demo();
     fresh.version = this.desk.data.version + 1;
     this.desk.data = fresh;
+    this.selected = null;
     DeskStore.save(fresh);
     this.render();
   }

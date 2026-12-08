@@ -17,6 +17,7 @@ class SiteActions {
    */
   static registerActions(actions) {
     actions.register(SiteActions.readStateAction());
+    actions.register(SiteActions.reportAction());
     actions.register(SiteActions.raiseIssueAction());
     actions.register(SiteActions.updateIssueAction());
     actions.register(SiteActions.closeIssueAction());
@@ -26,7 +27,7 @@ class SiteActions {
   static readStateAction() {
     return {
       name: "get_desk_state",
-      description: "Read the desk: today's date, every issue (id, title, area, owner, priority, due date, status, timing such as 'Overdue by 3 days', notes, closing note), counts by status and open issues per owner, published minutes, the version, and the page's facts on what the desk does not do. Changes nothing. Call it before answering about issues, owners, dates or minutes, and again in each turn that needs it: the visitor can also change the page.",
+      description: "Read the desk: today's date, every issue (id, title, area, owner, priority, due date, status, timing such as 'Overdue by 3 days', escalated, notes, closing note, history of changes), counts by status and open issues per owner, published minutes, the version, and the page's facts on what the desk does not do. Changes nothing. Call it before answering about issues, owners, dates or minutes, and again in each turn that needs it: the visitor can also change the page.",
       effect: "read",
       inputSchema: {
         type: "object",
@@ -39,6 +40,24 @@ class SiteActions {
 
   static readState() {
     return App.page.getState();
+  }
+
+  static reportAction() {
+    return {
+      name: "get_desk_report",
+      description: "Read the desk's analytics: open and overdue issues by area, each owner's open, overdue and High priority counts, how many days open issues have been open, the five riskiest open issues with a score and reasons, escalated open issues, and the average days to close. Changes nothing. Call it for questions about risk, workload, trends or priorities, and again in each turn that needs it.",
+      effect: "read",
+      inputSchema: {
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
+      execute: SiteActions.report,
+    };
+  }
+
+  static report() {
+    return App.page.getReport();
   }
 
   static raiseIssueAction() {
@@ -70,7 +89,7 @@ class SiteActions {
   static updateIssueAction() {
     return {
       name: "update_issue",
-      description: "Change an open issue's owner, due date, priority or notes. Call it only when the visitor asks for that change, with an issue id from website_get_desk_state; pass only the fields that change. Returns the updated issue, or ok false with a reason. It cannot close, reopen or delete an issue.",
+      description: "Change an open issue's owner, due date, priority or notes, or escalate it to the Plant Head (or withdraw the escalation). Escalating only flags it on this desk; it notifies no one. Call it only when the visitor asks for that change, with an issue id from website_get_desk_state; pass only the fields that change. Each change is written to the issue's history. Returns the updated issue, or ok false with a reason. It cannot close, reopen or delete an issue.",
       effect: "write",
       inputSchema: {
         type: "object",
@@ -82,6 +101,7 @@ class SiteActions {
           due: {type: "string", format: "date", description: "New due date as YYYY-MM-DD, today or later."},
           priority: {type: "string", enum: DeskLists.PRIORITIES, description: "New priority."},
           notes: {type: "string", maxLength: DeskLists.NOTES_MAX, description: "Replacement notes; an empty string clears them."},
+          escalated: {type: "boolean", description: "true to escalate to the Plant Head, false to withdraw the escalation."},
         },
       },
       execute: SiteActions.updateIssue,
