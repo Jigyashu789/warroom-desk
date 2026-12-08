@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WarRoom Desk — plant issue tracker with an open agentic assistant</title>
+  <meta name="description" content="Track plant issues from your daily war room meeting, see what is overdue, close items and publish minutes of meeting, with an in-browser AI agent network built on the open agentic web spec.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="js/app.js"></script>
+  <script type="module" src="site.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <div>
+        <p class="brand">WarRoom Desk</p>
+        <p class="tagline">Daily plant issues, owners and deadlines — and minutes that write themselves.</p>
+      </div>
+      <p id="today-label" class="today">Today</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section aria-labelledby="summary-heading">
+      <h1 id="summary-heading">Today's war room</h1>
+      <div class="cards">
+        <div class="card"><p class="card-num" id="count-open">0</p><p class="card-label">Open</p></div>
+        <div class="card warn"><p class="card-num" id="count-overdue">0</p><p class="card-label">Overdue</p></div>
+        <div class="card"><p class="card-num" id="count-week">0</p><p class="card-label">Due in next 7 days</p></div>
+        <div class="card ok"><p class="card-num" id="count-closed">0</p><p class="card-label">Closed</p></div>
+      </div>
+    </section>
+
+    <section aria-labelledby="issues-heading">
+      <h2 id="issues-heading">Issue log</h2>
+      <div class="filters" role="group" aria-label="Show issues">
+        <button type="button" id="filter-open" aria-pressed="true">Open</button>
+        <button type="button" id="filter-overdue" aria-pressed="false">Overdue</button>
+        <button type="button" id="filter-closed" aria-pressed="false">Closed</button>
+        <button type="button" id="filter-all" aria-pressed="false">All</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">ID</th><th scope="col">Issue</th><th scope="col">Area</th><th scope="col">Owner</th><th scope="col">Priority</th><th scope="col">Due</th><th scope="col">Status</th></tr>
+          </thead>
+          <tbody id="issue-rows"></tbody>
+        </table>
+      </div>
+      <p id="issue-empty" class="muted" hidden>No issues to show.</p>
+    </section>
+
+    <div class="forms">
+      <section aria-labelledby="raise-heading" class="panel">
+        <h2 id="raise-heading">Raise an issue</h2>
+        <form id="raise-form" novalidate>
+          <label for="raise-title">Issue</label>
+          <input id="raise-title" maxlength="120" required>
+          <div class="row">
+            <div>
+              <label for="raise-area">Area</label>
+              <select id="raise-area">
+                <option>Production</option><option>Maintenance</option><option>Quality</option>
+                <option>Safety</option><option>Logistics</option><option>Admin</option>
+              </select>
+            </div>
+            <div>
+              <label for="raise-priority">Priority</label>
+              <select id="raise-priority"><option>High</option><option selected>Medium</option><option>Low</option></select>
+            </div>
+          </div>
+          <div class="row">
+            <div>
+              <label for="raise-owner">Owner</label>
+              <input id="raise-owner" maxlength="60" required>
+            </div>
+            <div>
+              <label for="raise-due">Due date</label>
+              <input id="raise-due" type="date" required>
+            </div>
+          </div>
+          <label for="raise-notes">Notes (optional)</label>
+          <textarea id="raise-notes" maxlength="300" rows="2"></textarea>
+          <button type="submit">Raise issue</button>
+          <p id="raise-message" class="message" role="status"></p>
+        </form>
+      </section>
+
+      <section aria-labelledby="close-heading" class="panel">
+        <h2 id="close-heading">Close an issue</h2>
+        <form id="close-form" novalidate>
+          <label for="close-id">Open issue</label>
+          <select id="close-id"></select>
+          <label for="close-note">Closing note: what fixed it</label>
+          <textarea id="close-note" maxlength="300" rows="3" required></textarea>
+          <button type="submit">Close issue</button>
+          <p id="close-message" class="message" role="status"></p>
+        </form>
+        <p class="muted small">Closed issues cannot be reopened. Raise a new issue if it comes back.</p>
+      </section>
+    </div>
+
+    <section aria-labelledby="minutes-heading" class="panel">
+      <h2 id="minutes-heading">Minutes of meeting</h2>
+      <form id="minutes-form" novalidate class="row">
+        <div>
+          <label for="minutes-meeting">Meeting</label>
+          <input id="minutes-meeting" maxlength="80" value="Daily War Room">
+        </div>
+        <div>
+          <label for="minutes-attendees">Attendees (comma separated)</label>
+          <input id="minutes-attendees" maxlength="1200">
+        </div>
+        <div class="end">
+          <button type="submit">Publish minutes</button>
+        </div>
+      </form>
+      <p id="minutes-message" class="message" role="status"></p>
+      <ol id="minutes-list" class="minutes"></ol>
+      <p id="minutes-empty" class="muted">No minutes published yet. Published minutes cannot be edited or deleted.</p>
+    </section>
+
+    <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+      <h2 id="assistant-heading">Ask WarRoom Desk</h2>
+      <p>Ask what is overdue or who owns what, raise or update issues, draft follow-up reminders for owners, close issues and publish the minutes, in plain words.</p>
+      <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
+      <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+      <div id="agent-app">
+        <div data-ns-slot="header"></div>
+        <div class="assistant-panels">
+          <div data-ns-slot="chat"></div>
+          <div data-ns-slot="agents"></div>
+        </div>
+        <div data-ns-slot="settings"></div>
+      </div>
+    </section>
+
+    <section aria-labelledby="about-heading" class="panel about">
+      <h2 id="about-heading">About this desk</h2>
+      <div id="desk-facts">
+        <p>WarRoom Desk is a demo tracker for a plant's daily war room meeting. Issues and minutes are saved only in this browser on this device; nothing is sent to a server, except what the assistant sends to the AI provider you choose.</p>
+        <p>The desk does not send emails, WhatsApp or SMS messages, does not book calendar invites or set reminders, does not store attachments or photos, has no user accounts or sign-in, and does not sync between devices or people. Follow-up reminders the assistant drafts are text for you to copy and send yourself.</p>
+        <p>Closed issues cannot be reopened, and published minutes cannot be edited or deleted. Due dates can be today or up to 180 days ahead.</p>
+      </div>
+      <p><button type="button" id="reset-demo" class="secondary">Reset to demo records</button></p>
+      <p class="muted small">Built for the Open Agentic Web Challenge. The agent network is public at <a href="agent-manifest.json">agent-manifest.json</a>. Source on GitHub.</p>
+    </section>
+  </main>
+</body>
+</html>

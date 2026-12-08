@@ -1,0 +1,18 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "warroom_desk",
+      "front_man": "warroom_desk_assistant",
+      "aliases": [
+        "warroom_desk",
+        "warroom_desk_assistant"
+      ],
+      "url": "warroom_desk"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

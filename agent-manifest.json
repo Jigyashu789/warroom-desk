@@ -1,0 +1,83 @@
+{
+  "brand": "WarRoom Desk Assistant",
+  "networks": [
+    {
+      "name": "warroom_desk",
+      "front_man": "warroom_desk_assistant",
+      "hocon": "./warroom_desk.network.json",
+      "description": "Ask what is overdue and who owns what on the plant's war room desk, raise and update issues, draft follow-up reminders, close issues and publish minutes of meeting.",
+      "tags": [
+        "agentified-website",
+        "operations",
+        "productivity"
+      ],
+      "sample_queries": [
+        "What is overdue right now, and who owns each item?",
+        "Raise a High priority Safety issue: oil leak near raw mill gearbox, owner Suresh Patil, due in two days.",
+        "Draft polite follow-up reminders for the owners of every overdue issue.",
+        "Close the conveyor guard issue: new guard fitted and checked by the safety officer.",
+        "Publish today's Daily War Room minutes. Attendees: Plant Head, Ravi Kumar, Anita Desai, Meena Iyer.",
+        "Email the minutes to the whole team and set a reminder for tomorrow."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Local agents and page-local actions only."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "warroom_desk",
+    "front_man": "warroom_desk_assistant",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#7c2d12"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "warroom_desk",
+        "front_man": "warroom_desk_assistant",
+        "aliases": [
+          "warroom_desk",
+          "warroom_desk_assistant"
+        ],
+        "url": "warroom_desk"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_desk_state",
+      "raise_issue",
+      "update_issue",
+      "close_issue",
+      "publish_minutes"
+    ]
+  }
+}
