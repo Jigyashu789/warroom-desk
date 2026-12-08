@@ -24,6 +24,7 @@ section { margin-bottom: 28px; }
 table { width: 100%; border-collapse: collapse; font-size: .95rem; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { background: #f5f5f4; font-weight: 700; white-space: nowrap; }
+td:first-child { white-space: nowrap; font-weight: 600; }
 tr.overdue td:last-child { color: var(--warn); font-weight: 700; }
 tr:last-child td { border-bottom: 0; }
 .forms { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
