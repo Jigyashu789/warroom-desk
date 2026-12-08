@@ -35,7 +35,9 @@ Site actions (`site-actions.js`), each wrapping the same function the page's own
 | `close_issue` | irreversible (confirmation dialog) | `App.page.closeIssue()` |
 | `publish_minutes` | irreversible (confirmation dialog, version check) | `App.page.publishMinutes()` |
 
-**Network URL:** `https://<host>/<path>/warroom_desk` — the folder holding
+**Live site:** https://jigyashu789.github.io/warroom-desk/
+
+**Network URL:** `https://jigyashu789.github.io/warroom-desk/warroom_desk` — the folder holding
 `agent-manifest.json`, then the network name. Other agent sites can load this network;
 they get no site tools, so their assistant points visitors to this page.
 
